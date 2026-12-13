@@ -59,12 +59,26 @@ canvas{width:100%;display:block}
 .toast.show{transform:translateX(-50%) translateY(0)}
 .toast button{appearance:none;border:0;background:#111;color:#fff;border-radius:9px;padding:7px 11px;font-weight:700}
 .mt{margin-top:10px}
+.pill{appearance:none;border:1px solid #2c3442;background:#1f2530;color:var(--acc);border-radius:20px;padding:7px 14px;font-weight:700;font-size:14px}
+.btn.danger{background:#3a1c1f;color:#fca5a5}
+.ent{cursor:pointer}
+.ent:active{background:#1f2530}
+.ent .edit{color:#5c6575;font-size:13px;margin-left:8px}
+.sheetBg{position:fixed;inset:0;background:#000a;display:none;align-items:flex-end;justify-content:center;z-index:20}
+.sheetBg.show{display:flex}
+.sheet{background:var(--card);border-top:1px solid var(--line);border-radius:20px 20px 0 0;width:100%;max-width:520px;padding:16px 16px calc(env(safe-area-inset-bottom) + 18px)}
+.sheetH{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;font-size:18px}
+.sheetH button{appearance:none;border:0;background:#232936;color:var(--txt);border-radius:50%;width:34px;height:34px;font-size:16px}
+.quick{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.quick button{flex:1;appearance:none;border:1px solid #2c3442;background:#1f2530;color:var(--txt);border-radius:10px;padding:9px 0;font-weight:700;min-width:50px}
+.back{appearance:none;border:0;background:none;color:var(--acc);font-size:17px;font-weight:600;padding:0}
 .muted{color:var(--mut);font-size:13px}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header><h1>DOSE LOG</h1><div class="date" id="today"></div></header>
+  <div id="pageMain">
+  <header><div><h1>DOSE LOG</h1><div class="date" id="today"></div></div><button class="pill" onclick="location.hash='log'">Log ✎</button></header>
 
   <div class="card">
     <div class="lbl">Today</div>
@@ -116,9 +130,9 @@ canvas{width:100%;display:block}
   </div>
 
   <div class="card">
-    <div class="lbl">Log</div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><div class="lbl">Recent · tap one to change it</div></div>
     <div id="log"></div>
-    <button class="btn ghost full mt" id="more" style="display:none">Show older days</button>
+    <button class="btn ghost full mt" onclick="location.hash='log'">Open full log · add or edit</button>
   </div>
 
   <details class="card">
@@ -136,7 +150,26 @@ canvas{width:100%;display:block}
     <input type="file" id="imp" accept=".csv,text/csv" style="display:none">
     <div class="muted mt">Everything is saved on this phone only. Tap Back up now and then so you never lose your history.</div>
   </details>
+  </div>
+
+  <div id="pageLog" style="display:none">
+    <header><button class="back" onclick="history.length>1?history.back():(location.hash='')">‹ Back</button><h1>LOG</h1><span style="width:50px"></span></header>
+    <button class="btn full" id="addBtn">+ Add dose</button>
+    <div class="muted mt" style="text-align:center">Tap any dose to change the amount or time, or delete it.</div>
+    <div class="card mt"><div id="fullLog"></div></div>
+  </div>
 </div>
+
+<div class="sheetBg" id="sheetBg"><div class="sheet">
+  <div class="sheetH"><b id="sheetTitle">Edit dose</b><button id="sheetX">✕</button></div>
+  <div class="lbl">Amount</div>
+  <input id="eAmt" type="number" inputmode="decimal">
+  <div class="quick" id="eQuick"></div>
+  <div class="lbl mt">Date &amp; time</div>
+  <input id="eTime" type="datetime-local" step="1">
+  <button class="btn full mt" id="eSave">Save</button>
+  <button class="btn danger full mt" id="eDel">Delete this dose</button>
+</div></div>
 
 <div class="toast" id="toast"><span id="toastTxt"></span><button id="undo">UNDO</button></div>
 
@@ -248,21 +281,41 @@ function drawHours(){
   const labels=h.map((_,i)=>i%6===0?(i===0?'12a':i===12?'12p':i<12?i+'a':(i-12)+'p'):'');
   bars($('hours'),labels,h.map(v=>v/14),{every:1,color:()=>'#2dd4bf'})
 }
-function renderLog(){
+function renderLog(){fillLog($('log'),3);if(location.hash==='#log')fillLog($('fullLog'),0)}
+function fillLog(box,limit){
   const groups={};sorted().reverse().forEach(e=>{(groups[dk(e.t)]=groups[dk(e.t)]||[]).push(e)});
-  const keys=Object.keys(groups).sort().reverse(),shown=showAllDays?keys:keys.slice(0,7),box=$('log');box.innerHTML='';
+  const keys=Object.keys(groups).sort().reverse(),shown=limit?keys.slice(0,limit):keys;box.innerHTML='';
   if(!keys.length){box.innerHTML='<div class="muted mt">Your doses will show up here with the exact time.</div>'}
   shown.forEach(k=>{const list=groups[k],tot=list.reduce((s,e)=>s+e.a,0),d=new Date(k+'T00:00');
     const div=document.createElement('div');div.className='day';
     div.innerHTML=`<div class="dayh"><span>${k===dk(Date.now())?'Today':d.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})}</span><span>${fmtN(tot)} ${S.unit} · ${list.length}</span></div>`;
     list.forEach((e,i)=>{const prev=list[i+1];const r=document.createElement('div');r.className='ent';
       const gap=prev?`<span class="gap">+${ago(e.t-prev.t).replace(' ago','')}</span>`:'';
-      r.innerHTML=`<span><span class="t">${fmtT(e.t)}</span>${gap}</span><span><b>${fmtN(e.a)}</b> <span class="muted">${S.unit}</span><button title="Delete">×</button></span>`;
-      r.querySelector('button').onclick=()=>{if(confirm(`Delete ${fmtN(e.a)} ${S.unit} at ${fmtT(e.t)}?`))del(e.id)};div.appendChild(r)});
+      r.innerHTML=`<span><span class="t">${fmtT(e.t)}</span>${gap}</span><span><b>${fmtN(e.a)}</b> <span class="muted">${S.unit}</span><span class="edit">✎</span></span>`;
+      r.onclick=()=>openEdit(e);div.appendChild(r)});
     box.appendChild(div)});
-  $('more').style.display=keys.length>7&&!showAllDays?'':'none'
 }
-$('more').onclick=()=>{showAllDays=true;renderLog()};
+// ---- edit / add sheet ----
+let editing=null;
+function toLocalInput(t){const d=new Date(t);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`}
+function openEdit(e){editing=e||null;$('sheetTitle').textContent=e?'Edit dose':'Add dose';
+  $('eAmt').value=e?e.a:'';$('eTime').value=toLocalInput(e?e.t:Date.now());$('eDel').style.display=e?'':'none';
+  $('eQuick').innerHTML='';S.buttons.forEach(v=>{const b=document.createElement('button');b.textContent=fmtN(v);b.onclick=()=>{$('eAmt').value=v};$('eQuick').appendChild(b)});
+  $('sheetBg').classList.add('show')}
+function closeEdit(){$('sheetBg').classList.remove('show');editing=null}
+$('sheetX').onclick=closeEdit;
+$('sheetBg').onclick=ev=>{if(ev.target===$('sheetBg'))closeEdit()};
+$('addBtn').onclick=()=>openEdit(null);
+$('eSave').onclick=()=>{const a=parseFloat($('eAmt').value);if(!(a>0)){$('eAmt').focus();return}
+  let t=new Date($('eTime').value).getTime();if(isNaN(t))t=editing?editing.t:Date.now();
+  if(editing){const x=S.entries.find(z=>z.id===editing.id);
+    if(x){const old=new Date(x.t),nw=new Date(t);if(nw.getSeconds()===0&&old.getSeconds()!==0&&Math.floor(old.getTime()/60000)===Math.floor(t/60000))t=x.t;x.a=a;x.t=t}
+    save();closeEdit();render();toast(`Updated: ${fmtN(a)} ${S.unit} at ${fmtT(t)}`,false)}
+  else{closeEdit();add(a,t)}};
+$('eDel').onclick=()=>{if(!editing)return;if(confirm(`Delete ${fmtN(editing.a)} ${S.unit} at ${fmtT(editing.t)}?`)){const id=editing.id;closeEdit();del(id);toast('Deleted',false)}};
+function route(){const lg=location.hash==='#log';$('pageMain').style.display=lg?'none':'';$('pageLog').style.display=lg?'':'none';
+  window.scrollTo(0,0);if(lg)fillLog($('fullLog'),0);else{drawDaily(totals());drawHours()}}
+window.addEventListener('hashchange',route);
 
 document.querySelectorAll('#range button').forEach(b=>b.onclick=()=>{range=+b.dataset.n;document.querySelectorAll('#range button').forEach(x=>x.classList.toggle('on',x===b));drawDaily(totals())});
 
@@ -282,7 +335,7 @@ $('imp').onchange=async ev=>{const f=ev.target.files[0];if(!f)return;const txt=a
     if(!isNaN(t)&&a>0&&!have.has(t+'|'+a)){S.entries.push({id:t.toString(36)+Math.random().toString(36).slice(2,6),t,a});have.add(t+'|'+a);added++}});
   save();render();toast(`Restored ${added} entries`,false);ev.target.value=''};
 
-load();fillSettings();renderButtons();resetCustomTime();render();
+load();fillSettings();renderButtons();resetCustomTime();render();route();
 setInterval(render,30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
 window.addEventListener('resize',()=>{drawDaily(totals());drawHours()});
