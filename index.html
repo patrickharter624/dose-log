@@ -148,7 +148,24 @@ canvas{width:100%;display:block}
       <div><button class="btn ghost full" id="impBtn">Restore</button></div>
     </div>
     <input type="file" id="imp" accept=".csv,text/csv" style="display:none">
-    <div class="muted mt">Everything is saved on this phone only. Tap Back up now and then so you never lose your history.</div>
+    <div class="muted mt">Everything is saved on this phone (and sent to your live link if it is on). Tap Back up now and then so you never lose your history.</div>
+  </details>
+  <details class="card" id="liveBox">
+    <summary>Live link (share) <span class="muted" id="liveSum"></span></summary>
+    <div id="liveOff">
+      <div class="muted mt">Turn this on to get a link you can send to someone. They see your doses and chart, updating live. They can look only, never change anything.</div>
+      <button class="btn full mt" id="liveOn">Turn on live link</button>
+    </div>
+    <div id="liveOnBox" style="display:none">
+      <div class="lbl mt">Link to send</div>
+      <input id="liveUrl" readonly onclick="this.select()">
+      <div class="row mt">
+        <div><button class="btn full" id="liveShare">Share link</button></div>
+        <div><button class="btn ghost full" id="liveCopy">Copy</button></div>
+      </div>
+      <div class="muted mt" id="liveStat"></div>
+      <button class="btn ghost full mt" id="livePause">Pause sharing</button>
+    </div>
   </details>
   </div>
 
@@ -179,7 +196,7 @@ let S={entries:[],unit:'mg',goal:0,buttons:[25,50,100,200,250]};
 let range=14, showAllDays=false, lastAdded=null, toastTimer=null;
 
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.entries))S=Object.assign(S,s)}catch(e){}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Could not save on this phone',false)}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Could not save on this phone',false)}livePush()}
 
 const $=id=>document.getElementById(id);
 const pad=n=>String(n).padStart(2,'0');
@@ -335,9 +352,42 @@ $('imp').onchange=async ev=>{const f=ev.target.files[0];if(!f)return;const txt=a
     if(!isNaN(t)&&a>0&&!have.has(t+'|'+a)){S.entries.push({id:t.toString(36)+Math.random().toString(36).slice(2,6),t,a});have.add(t+'|'+a);added++}});
   save();render();toast(`Restored ${added} entries`,false);ev.target.value=''};
 
-load();fillSettings();renderButtons();resetCustomTime();render();route();
+
+// ---- Live link: sends the log to thehomeinsulators.net/dose so a view-only link can show it ----
+const SKEY='doselog.share',API='https://thehomeinsulators.net/dose/_dose.php',VIEW='https://thehomeinsulators.net/dose/view.html#';
+let SH={};try{SH=JSON.parse(localStorage.getItem(SKEY))||{}}catch(e){}
+let liveTimer=null,liveBusy=false;
+function shSave(){try{localStorage.setItem(SKEY,JSON.stringify(SH))}catch(e){}}
+function liveCall(body){return fetch(API,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body),cache:'no-store'})
+  .then(r=>r.json().then(j=>({status:r.status,j})).catch(()=>({status:r.status,j:{}})))}
+function livePush(now){if(!SH.write||SH.paused)return;SH.pending=true;shSave();clearTimeout(liveTimer);liveTimer=setTimeout(liveSend,now?0:800)}
+async function liveSend(){if(!SH.write||SH.paused||liveBusy)return;liveBusy=true;
+  try{const {status,j}=await liveCall({op:'push',k:SH.write,sentAt:Date.now(),data:{entries:S.entries.map(e=>({t:e.t,a:e.a})),unit:S.unit,goal:S.goal}});
+    if(j.ok){SH.pending=false;SH.lastSent=Date.now();SH.err=''}else SH.err=status===403?'This phone is not linked anymore':'Server said: '+(j.error||status)}
+  catch(e){SH.err='No signal - will send when you are back online'}
+  liveBusy=false;shSave();renderLive()}
+function renderLive(){const on=!!SH.write;$('liveOff').style.display=on?'none':'';$('liveOnBox').style.display=on?'':'none';
+  $('liveSum').textContent=on?(SH.paused?'· paused':'· on'):'';
+  if(!on)return;$('liveUrl').value=VIEW+SH.view;$('livePause').textContent=SH.paused?'Resume sharing':'Pause sharing';
+  $('liveStat').textContent=SH.paused?'Paused - nothing new is sent. The link still shows what was sent before.'
+    :SH.err&&SH.pending?SH.err:SH.lastSent?`Last sent ${ago(Date.now()-SH.lastSent)} · sends every time you log`:'Sending...'}
+$('liveOn').onclick=async()=>{const b=$('liveOn');b.disabled=true;b.textContent='Turning on...';
+  try{const {status,j}=await liveCall({op:'claim'});
+    if(j.ok){SH={write:j.write,view:j.view};shSave();renderLive();livePush(true);toast('Live link is on',false)}
+    else toast(status===409?'A live link was already turned on from another phone. Ask Claude to reset it.':'Could not turn on: '+(j.error||status),false)}
+  catch(e){toast('No signal - try again in a minute',false)}
+  b.disabled=false;b.textContent='Turn on live link'};
+$('liveShare').onclick=async()=>{const url=VIEW+SH.view;
+  try{if(navigator.share){await navigator.share({title:'Dose Log - live',url});return}}catch(e){if(e&&e.name==='AbortError')return}
+  $('liveCopy').click()};
+$('liveCopy').onclick=async()=>{const url=VIEW+SH.view;try{await navigator.clipboard.writeText(url);toast('Link copied',false)}catch(e){$('liveUrl').select();document.execCommand('copy');toast('Link copied',false)}};
+$('livePause').onclick=()=>{SH.paused=!SH.paused;shSave();if(!SH.paused)livePush(true);renderLive()};
+
+load();fillSettings();renderButtons();resetCustomTime();render();route();renderLive();if(SH.write&&!SH.paused)livePush(true);
+setInterval(renderLive,30000);
 setInterval(render,30000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();if(SH.pending)livePush(true)}});
+window.addEventListener('online',()=>{if(SH.pending)livePush(true)});
 window.addEventListener('resize',()=>{drawDaily(totals());drawHours()});
 </script>
 </body>

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0f1115">
+<title>Dose Log - Live</title>
+<style>
+:root{--bg:#0f1115;--card:#181b22;--line:#262b35;--txt:#e8eaf0;--mut:#8a93a3;--acc:#2dd4bf;--good:#34d399;--bad:#f87171;--warn:#f59e0b}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 16px) 14px calc(env(safe-area-inset-bottom) + 40px)}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.top h1{font-size:22px;margin:0;letter-spacing:.5px}
+.live{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;color:var(--good);background:#11261f;border:1px solid #1d4a3b;border-radius:20px;padding:5px 11px}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--good);animation:p 2s infinite}
+.live.off{color:var(--warn);background:#2a2110;border-color:#4a3a14}.live.off i{background:var(--warn);animation:none}
+@keyframes p{50%{opacity:.3}}
+.upd{color:var(--mut);font-size:13px;margin-bottom:22px}
+section{background:var(--card);border:1px solid var(--line);border-top:6px solid var(--acc);border-radius:16px;padding:16px;margin-bottom:28px}
+section h2{font-size:24px;font-weight:900;letter-spacing:.8px;margin:0 0 12px;text-transform:uppercase}
+.big{font-size:56px;font-weight:800;line-height:1;letter-spacing:-1px}
+.big small{font-size:20px;color:var(--mut);font-weight:600;margin-left:4px}
+.sub{color:var(--mut);font-size:15px;margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.tile{background:#0f1218;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.lbl{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.6px;font-weight:700}
+.val{font-size:22px;font-weight:800;margin-top:3px}
+.val .u{font-size:13px;color:var(--mut);font-weight:600}
+.up{color:var(--bad)}.down{color:var(--good)}
+.bar{height:10px;background:#0b0d11;border-radius:6px;overflow:hidden;margin-top:12px}
+.bar i{display:block;height:100%;background:var(--acc);width:0}
+canvas{width:100%;display:block}
+.dayh{display:flex;justify-content:space-between;font-weight:800;font-size:15px;padding:12px 2px 6px;border-bottom:2px solid var(--line)}
+.dayh:first-child{padding-top:0}
+.ent{display:flex;justify-content:space-between;padding:9px 2px;border-bottom:1px solid #1e222b;font-variant-numeric:tabular-nums}
+.ent .g{color:var(--mut);font-size:13px;margin-left:8px}
+.empty{color:var(--mut);padding:6px 2px}
+.msg{text-align:center;color:var(--mut);padding:60px 10px;font-size:17px}
+.foot{color:var(--mut);font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1>DOSE LOG</h1><span class="live off" id="live"><i></i><span id="liveTxt">Loading</span></span></div>
+  <div class="upd" id="upd">&nbsp;</div>
+  <div id="msg" class="msg" style="display:none"></div>
+  <div id="body" style="display:none">
+    <section>
+      <h2>Today</h2>
+      <div class="big" id="today">0</div>
+      <div class="sub" id="todaySub"></div>
+      <div id="goalBox" style="display:none"><div class="bar"><i id="goalBar"></i></div><div class="sub" id="goalTxt"></div></div>
+      <div class="grid">
+        <div class="tile"><div class="lbl">By now yesterday</div><div class="val" id="same">-</div></div>
+        <div class="tile"><div class="lbl">Yesterday total</div><div class="val" id="yday">-</div></div>
+        <div class="tile"><div class="lbl">Last 7 days avg</div><div class="val" id="avg7">-</div></div>
+        <div class="tile"><div class="lbl">vs week before</div><div class="val" id="trend">-</div></div>
+      </div>
+    </section>
+    <section>
+      <h2>Last 14 days</h2>
+      <canvas id="chart" height="200"></canvas>
+      <div class="sub">Each bar is one day's total. Today is the last bar.</div>
+    </section>
+    <section>
+      <h2>Every dose</h2>
+      <div id="list"></div>
+    </section>
+    <div class="foot">This page checks for new doses every minute on its own.</div>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const code=decodeURIComponent(location.hash.slice(1));
+let D=null, serverSkew=0, lastOk=0;
+const pad=n=>String(n).padStart(2,'0');
+const dk=t=>{const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const sod=d=>{const x=new Date(d);x.setHours(0,0,0,0);return x};
+const fmtT=t=>new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+const fmtN=v=>(Math.round(v*10)/10).toLocaleString();
+function ago(ms){const m=Math.floor(ms/60000);if(m<1)return'just now';const h=Math.floor(m/60);if(h>=48)return Math.floor(h/24)+' days ago';return h?`${h}h ${m%60}m ago`:`${m} min ago`}
+
+async function pull(){
+  if(!code){show('This link is missing its code. Ask for the full link.');return}
+  try{
+    const r=await fetch('_dose.php',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({op:'read',v:code}),cache:'no-store'});
+    const j=await r.json().catch(()=>({}));
+    if(r.status===403){show('This link is not valid anymore.');return}
+    if(!j.ok){throw new Error(j.error||r.status)}
+    serverSkew=Date.now()-j.now*1000; lastOk=Date.now();
+    if(!j.log){show('Nothing has been sent from the phone yet.');return}
+    D=j.log; render();
+  }catch(e){ if(!D) show('Could not load right now. Trying again in a minute.'); }
+  status();
+}
+function show(t){$('msg').textContent=t;$('msg').style.display='';$('body').style.display='none'}
+function status(){
+  const fresh=lastOk&&Date.now()-lastOk<150000;
+  $('live').className='live'+(fresh?'':' off');$('liveTxt').textContent=fresh?'LIVE':'Reconnecting';
+  if(D){const sent=D.savedAt*1000+serverSkew;
+    $('upd').textContent=`Phone last sent an update ${ago(Date.now()-sent)} · checked ${ago(Date.now()-lastOk)}`}
+}
+function render(){
+  $('msg').style.display='none';$('body').style.display='';
+  const E=D.entries.slice().sort((a,b)=>a.t-b.t),u=D.unit||'mg',now=new Date(),T={};
+  E.forEach(e=>{const k=dk(e.t);T[k]=(T[k]||0)+e.a});
+  const tk=dk(now),tTot=T[tk]||0,todays=E.filter(e=>dk(e.t)===tk),last=E[E.length-1];
+  $('today').innerHTML=`${fmtN(tTot)}<small>${u}</small>`;
+  $('todaySub').textContent=todays.length?`${todays.length} dose${todays.length>1?'s':''} today · last at ${fmtT(last.t)} (${ago(Date.now()-last.t)})`
+    :(last?`Nothing yet today · last dose ${ago(Date.now()-last.t)}`:'No doses logged yet');
+  if(D.goal>0){$('goalBox').style.display='';const p=tTot/D.goal;$('goalBar').style.width=Math.min(100,p*100)+'%';
+    $('goalBar').style.background=p>1?'var(--bad)':p>.8?'var(--warn)':'var(--acc)';
+    $('goalTxt').textContent=p>1?`${fmtN(tTot-D.goal)} ${u} over the ${fmtN(D.goal)} ${u} daily limit`:`${fmtN(D.goal-tTot)} ${u} left under the ${fmtN(D.goal)} ${u} daily limit`}
+  else $('goalBox').style.display='none';
+  const fd=E.length?sod(E[0].t):null;
+  const y=sod(now);y.setDate(y.getDate()-1);const yk=dk(y),hasY=fd&&y>=fd;
+  const cut=now.getTime()-864e5,ySame=E.filter(e=>dk(e.t)===yk&&e.t<=cut).reduce((s,e)=>s+e.a,0);
+  $('same').innerHTML=hasY?`${fmtN(ySame)} <span class="u">${u}</span>`:'-';$('same').className='val '+(hasY?(tTot<ySame?'down':tTot>ySame?'up':''):'');
+  $('yday').innerHTML=hasY?`${fmtN(T[yk]||0)} <span class="u">${u}</span>`:'-';
+  const avg=(a,b)=>{if(!fd)return null;let s=0,n=0;for(let i=a;i<=b;i++){const d=sod(now);d.setDate(d.getDate()-i);if(d<fd)continue;s+=T[dk(d)]||0;n++}return n?s/n:null};
+  const a7=avg(1,7),p7=avg(8,14);
+  $('avg7').innerHTML=a7==null?'-':`${fmtN(a7)} <span class="u">${u}/day</span>`;
+  if(a7!=null&&p7!=null&&p7>0){const ch=(a7-p7)/p7*100;$('trend').textContent=(ch<0?'↓ ':ch>0?'↑ ':'')+Math.abs(Math.round(ch))+'%';$('trend').className='val '+(ch<-.5?'down':ch>.5?'up':'')}
+  else{$('trend').textContent='need 2 wks';$('trend').className='val'}
+  chart(T);
+  // every dose, newest day first (last 14 days)
+  let h='';const days=[];for(let i=0;i<14;i++){const d=sod(now);d.setDate(d.getDate()-i);days.push(d)}
+  for(const d of days){const k=dk(d),es=E.filter(e=>dk(e.t)===k).reverse();if(!es.length&&!(k===tk))continue;
+    const lab=k===tk?'Today':k===yk?'Yesterday':d.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'});
+    h+=`<div class="dayh"><span>${lab}</span><span>${fmtN(T[k]||0)} ${u}</span></div>`;
+    if(!es.length)h+='<div class="empty">Nothing yet</div>';
+    es.forEach((e,i)=>{const prev=es[i+1];h+=`<div class="ent"><span>${fmtT(e.t)}${prev?`<span class="g">+${ago(e.t-prev.t).replace(' ago','')}</span>`:''}</span><b>${fmtN(e.a)} ${u}</b></div>`})}
+  $('list').innerHTML=h||'<div class="empty">No doses in the last 14 days</div>';
+}
+function chart(T){
+  const cv=$('chart'),dpr=window.devicePixelRatio||1,w=cv.clientWidth,hh=200;cv.width=w*dpr;cv.height=hh*dpr;
+  const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,w,hh);
+  const days=[];for(let i=13;i>=0;i--){const d=sod(new Date());d.setDate(d.getDate()-i);days.push(d)}
+  const vals=days.map(d=>T[dk(d)]||0);let mx=Math.max(...vals,D.goal||0,1);const p=Math.pow(10,Math.floor(Math.log10(mx))),f=mx/p;mx=(f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p;
+  const L=34,B=22,top=8,ch=hh-B-top,bw=(w-L)/days.length;
+  c.font='11px -apple-system,sans-serif';c.fillStyle='#8a93a3';c.strokeStyle='#262b35';c.lineWidth=1;
+  for(let i=0;i<=2;i++){const v=mx*i/2,y=top+ch-ch*i/2;c.beginPath();c.moveTo(L,y+.5);c.lineTo(w,y+.5);c.stroke();c.textAlign='right';c.fillText(fmtN(v),L-5,y+4)}
+  vals.forEach((v,i)=>{const x=L+i*bw+bw*.18,bh=ch*v/mx;c.fillStyle=i===vals.length-1?'#a7f3d0':'#2dd4bf';
+    if(bh>0){c.beginPath();c.roundRect?c.roundRect(x,top+ch-bh,bw*.64,bh,3):c.rect(x,top+ch-bh,bw*.64,bh);c.fill()}
+    if(i%2===(vals.length-1)%2){c.fillStyle='#8a93a3';c.textAlign='center';c.fillText(days[i].getDate(),x+bw*.32,hh-6)}});
+  if(D.goal>0){const y=top+ch-ch*D.goal/mx;c.strokeStyle='#f59e0b';c.setLineDash([5,4]);c.beginPath();c.moveTo(L,y);c.lineTo(w,y);c.stroke();c.setLineDash([])}
+}
+pull();setInterval(pull,60000);setInterval(()=>{status();if(D)render()},20000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});
+window.addEventListener('resize',()=>{if(D)chart((()=>{const T={};D.entries.forEach(e=>{const k=dk(e.t);T[k]=(T[k]||0)+e.a});return T})())});
+</script>
+</body>
+</html>
